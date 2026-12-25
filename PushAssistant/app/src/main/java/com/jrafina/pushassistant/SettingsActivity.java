@@ -34,8 +34,12 @@ import org.json.JSONObject;
 
 import java.net.URI;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
+
+import com.jrafina.pushassistant.net.AiClient;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -51,6 +55,12 @@ public class SettingsActivity extends Activity {
     private EditText etUrl, etToken, etChannel, etHeartbeat, etDeviceName;
     private boolean tokenVisible = false;
     private TextView tvServiceSummary, tvStatusMeta, tvBattery, tvNotify, tvSavedHint;
+    private EditText etAiBaseUrl, etAiApiKey;
+    private Button btnQueryModels;
+    private TextView tvAiModelSelected;
+    private LinearLayout aiModelsContainer;
+    private boolean aiKeyVisible = false;
+    private boolean showAllAiModels = false;
 
     private final BroadcastReceiver stateReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
@@ -75,6 +85,7 @@ public class SettingsActivity extends Activity {
         super.onResume();
         Ui.excludeFromRecents(this);
         refreshRuntimeViews();
+        renderAiModelsList();
     }
 
     @Override protected void onStart() {
@@ -162,6 +173,8 @@ public class SettingsActivity extends Activity {
         swSound = switchItem(prefsCard, true, "声音与振动提醒", "关闭后使用静默通知渠道：仍会显示消息和横幅，但不响铃、不振动", Prefs.isSound(this), "sound");
         swLockContent = switchItem(prefsCard, true, "锁屏界面显示消息内容", "关闭后锁屏仅提示收到新消息，不展示具体正文，保护隐私", Prefs.isLockscreenContent(this), "lockscreen_content");
         swFullScreen = switchItem(prefsCard, true, "锁屏全屏弹窗亮屏（可选）", "默认关闭。普通高优先级通知已会响铃振动；部分机型需单独授予全屏意图权限", Prefs.isFullScreenWake(this), "full_screen_wake");
+
+        buildAiCard(root);
 
         // Server config
         LinearLayout cfg = addCard(root, "服务器与连接配置");
@@ -363,6 +376,158 @@ public class SettingsActivity extends Activity {
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
     }
 
+    private void buildAiCard(LinearLayout root) {
+        LinearLayout card = addCard(root, "AI 一句话解析设置");
+        TextView help = Ui.text(this, "在首页点 + 后输入一句话（如“一分钟之后提醒我喝水”），回车后由 AI 解析时间与内容并交给服务器定时。API Key 只保存在本机，直接发给你填写的 AI 服务，不会发给推送服务器。", 12, Ui.SUB, false);
+        help.setLineSpacing(0f, 1.35f);
+        help.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 6));
+        card.addView(help);
+
+        etAiBaseUrl = field(card, "AI Base URL（兼容 OpenAI 接口，例如 https://api.deepseek.com 或 https://api.openai.com/v1）",
+            Prefs.getAiBaseUrl(this), InputType.TYPE_TEXT_VARIATION_URI);
+        etAiBaseUrl.setHint("https://api.deepseek.com 或 https://api.openai.com/v1");
+
+        LinearLayout labelRow = new LinearLayout(this);
+        labelRow.setOrientation(LinearLayout.HORIZONTAL);
+        labelRow.setGravity(Gravity.CENTER_VERTICAL);
+        labelRow.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 6));
+        labelRow.addView(Ui.text(this, "API Key（密钥）", 13, Ui.SUB, false), Ui.wrapWeight(this, 1f, 8));
+        TextView toggle = Ui.text(this, "显示", 13, Ui.ACCENT, true);
+        toggle.setGravity(Gravity.CENTER);
+        toggle.setPadding(Ui.dp(this, 10), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6));
+        toggle.setOnClickListener(v -> {
+            aiKeyVisible = !aiKeyVisible;
+            etAiApiKey.setInputType(aiKeyVisible ? InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                : InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+            etAiApiKey.setSelection(etAiApiKey.getText().length());
+            toggle.setText(aiKeyVisible ? "隐藏" : "显示");
+        });
+        labelRow.addView(toggle);
+        card.addView(labelRow);
+
+        etAiApiKey = new EditText(this);
+        etAiApiKey.setHint("sk-...");
+        etAiApiKey.setText(Prefs.getAiApiKey(this));
+        etAiApiKey.setTextSize(14);
+        etAiApiKey.setTextColor(Ui.TEXT);
+        etAiApiKey.setSingleLine(true);
+        etAiApiKey.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        etAiApiKey.setMinHeight(Ui.dp(this, 48));
+        etAiApiKey.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
+        etAiApiKey.setBackground(Ui.round(this, 0xFFF7F8FC, 10, 0xFFDDE4EF));
+        card.addView(etAiApiKey, new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        btnQueryModels = Ui.button(this, "查询模型", true);
+        btnQueryModels.setOnClickListener(v -> queryAiModels());
+        card.addView(btnQueryModels, wrapButtonTop(14));
+
+        TextView hint = Ui.text(this, "点击查询后，模型会自动显示在下方供你选择（默认选中第一个，可点击其他模型切换）。", 12, Ui.SUB, false);
+        hint.setPadding(0, Ui.dp(this, 10), 0, 0);
+        card.addView(hint);
+
+        tvAiModelSelected = Ui.text(this, "", 13, Ui.ACCENT, true);
+        tvAiModelSelected.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 4));
+        card.addView(tvAiModelSelected);
+
+        aiModelsContainer = new LinearLayout(this);
+        aiModelsContainer.setOrientation(LinearLayout.VERTICAL);
+        card.addView(aiModelsContainer, new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        renderAiModelsList();
+    }
+
+    private void renderAiModelsList() {
+        if (aiModelsContainer == null || tvAiModelSelected == null) return;
+        List<String> models = Prefs.getAiModelsList(this);
+        String current = Prefs.getAiModel(this);
+        if (current.isEmpty()) {
+            tvAiModelSelected.setText("当前模型：尚未选择");
+            tvAiModelSelected.setTextColor(Ui.ORANGE);
+        } else {
+            tvAiModelSelected.setText("当前模型：" + current);
+            tvAiModelSelected.setTextColor(Ui.ACCENT);
+        }
+        aiModelsContainer.removeAllViews();
+        if (models.isEmpty()) {
+            TextView empty = Ui.text(this, "暂无模型列表：填写 Base URL 和 API Key 后点击「查询模型」。", 12, Ui.SUB, false);
+            empty.setPadding(0, Ui.dp(this, 8), 0, 0);
+            aiModelsContainer.addView(empty);
+            return;
+        }
+        int limit = showAllAiModels ? models.size() : Math.min(models.size(), 30);
+        for (int i = 0; i < limit; i++) {
+            final String model = models.get(i);
+            boolean selected = model.equals(current);
+            TextView row = Ui.text(this, (selected ? "●  " : "○  ") + model, 13, selected ? Ui.ACCENT : Ui.TEXT, selected);
+            row.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
+            row.setBackground(Ui.round(this, selected ? Ui.SOFT_BLUE : 0xFFF7F8FC, 9, selected ? 0xFFC9D9FA : 0xFFE7ECF4));
+            row.setOnClickListener(v -> {
+                Prefs.saveAiConnection(this, etAiBaseUrl.getText().toString(), etAiApiKey.getText().toString());
+                Prefs.setAiModel(this, model);
+                renderAiModelsList();
+                Ui.toast(this, "已选择模型：" + model);
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.setMargins(0, Ui.dp(this, 6), 0, 0);
+            aiModelsContainer.addView(row, lp);
+        }
+        if (models.size() > 30) {
+            TextView more = Ui.text(this, showAllAiModels ? "收起模型列表" : ("展开全部 " + models.size() + " 个模型"), 13, Ui.ACCENT, true);
+            more.setGravity(Gravity.CENTER);
+            more.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 4));
+            more.setOnClickListener(v -> {
+                showAllAiModels = !showAllAiModels;
+                renderAiModelsList();
+            });
+            aiModelsContainer.addView(more);
+        }
+    }
+
+    private void queryAiModels() {
+        final String base = etAiBaseUrl.getText().toString().trim();
+        final String key = etAiApiKey.getText().toString().trim();
+        if (!AiClient.isUsableHttpBase(base)) {
+            Ui.toast(this, "请填写 https:// 开头的 AI Base URL");
+            return;
+        }
+        if (key.isEmpty()) { Ui.toast(this, "请填写 API Key"); return; }
+        Prefs.saveAiConnection(this, base, key);
+        btnQueryModels.setEnabled(false);
+        btnQueryModels.setText("正在查询模型…");
+        ioExecutor.execute(() -> {
+            try {
+                final List<String> models = AiClient.listModels(base, key);
+                mainHandler.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    Prefs.setAiModelsList(this, models);
+                    String current = Prefs.getAiModel(this);
+                    if (!models.contains(current)) {
+                        current = models.get(0);
+                        Prefs.setAiModel(this, current);
+                    }
+                    showAllAiModels = false;
+                    btnQueryModels.setEnabled(true);
+                    btnQueryModels.setText("查询模型");
+                    renderAiModelsList();
+                    Ui.toast(this, "查询成功：共 " + models.size() + " 个模型，已显示在下方供选择");
+                });
+            } catch (final Throwable e) {
+                mainHandler.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    btnQueryModels.setEnabled(true);
+                    btnQueryModels.setText("查询模型");
+                    new AlertDialog.Builder(this)
+                        .setTitle("查询模型失败")
+                        .setMessage((e.getMessage() == null ? String.valueOf(e) : e.getMessage())
+                            + "\n\n提示：Base URL 通常填 OpenAI 兼容根地址（如 https://api.deepseek.com 或 https://api.openai.com/v1），程序会自动查找 /models 与 /v1/models。")
+                        .setPositiveButton("知道了", null).show();
+                });
+            }
+        });
+    }
+
     private boolean saveConfigFromUi(boolean showToast) {
         String url = etUrl.getText().toString().trim();
         String token = etToken.getText().toString().trim();
@@ -382,6 +547,7 @@ public class SettingsActivity extends Activity {
         if (hb < 60 || hb > 900) { Ui.toast(this, "心跳间隔应在 60–900 秒之间"); return false; }
         if (!channel.matches("[a-zA-Z0-9_.-]{1,64}")) { Ui.toast(this, "频道名格式不正确"); return false; }
 
+        Prefs.saveAiConnection(this, etAiBaseUrl.getText().toString(), etAiApiKey.getText().toString());
         Prefs.saveConfig(this, url, token, channel, hb, etDeviceName.getText().toString(),
             swAutoBoot.isChecked(), swWakeLock.isChecked(), swSound.isChecked(),
             swLockContent.isChecked(), swFullScreen.isChecked());

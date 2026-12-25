@@ -59,8 +59,14 @@
             android:name=".CreateTaskActivity"
             android:excludeFromRecents="true"
             android:exported="false"
-            android:label="新建定时推送"
-            android:windowSoftInputMode="adjustResize" />
+            android:label="新建安排"
+            android:windowSoftInputMode="stateAlwaysVisible|adjustResize" />
+
+        <activity
+            android:name=".ScheduledTasksActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:label="已安排" />
 
         <activity
             android:name=".WakeAlertActivity"

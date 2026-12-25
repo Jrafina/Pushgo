@@ -1,11 +1,22 @@
 # 推送助手（受 CMFA 启发的低功耗消息推送 App）
 
+# v1.2.0 版本说明（当前最新）
+
+- **左侧滑出菜单**：点左上角三条横杠，菜单从屏幕**左侧**动态滑出；菜单里明确显示「已安排」三个字，点击进入独立的「已安排」页面查看服务器上的定时条目。
+- **新图标等比例处理**：换成「薄荷绿聊天铃铛图标.png」，去掉自适应图标层缩放与硬编码裁剪，直接生成 5 档正方形密度 PNG，**纵横比例严格 1:1 不拉伸**。
+- **新建安排改为 AI 一句话**：点右下角蓝色 +，进入后**自动弹出键盘**，页面只有顶部一条输入框；输入“一分钟之后提醒我喝水”并点击键盘回车，AI 自动解析时间与内容并提交到服务器定时。
+- **设置页 AI 配置**：新增 **AI Base URL**、**API Key** 和「**查询模型**」按钮；点击查询后模型会直接显示在下方列表中供点击选择（默认选中第一个，API Key 只保存在本机）。
+- 安装：你自己的手机装本地免填 Token 包 `dist/推送助手-v1.2.0.apk`（与旧版同签名可直接覆盖安装）；公开 Release `v1.2.0` 附件为不含私有 Token 的 `pushgo-v1.2.0-public.apk`。
+- 详细测试见 `测试报告-v1.2.0.md`。
+
+---
+
 # v1.1.0 版本更新说明（当前最新）
 
-本轮按你的界面与业务设计重构，版本号 `1.1.0 (versionCode 2)`，与旧版同一签名证书，**可直接覆盖安装 v1.0.0**：已保存的服务器地址、Token、开关状态、续传游标、消息历史和已添加的控制中心磁贴都会保留。
+本轮按你的界面与业务设计重构，版本号 `1.1.0 (versionCode 3)`，与旧版同一签名证书，**可直接覆盖安装 v1.0.0**：已保存的服务器地址、Token、开关状态、续传游标、消息历史和已添加的控制中心磁贴都会保留。
 
-- 你自己的手机请直接安装本机免填 Token 包：`dist/推送助手-v1.1.0.apk`（与 `dist/pushgo-v1.1.0.apk` 内容相同）。
-- 不含私有 Token 的公开通用包已发布到 GitHub Release v1.1.0（附件 `pushgo-v1.1.0-public.apk`），本地副本位于 `dist/pushgo-v1.1.0-public.apk`。
+- 你自己的手机请直接安装本机免填 Token 包：`dist/推送助手-v1.2.0.apk`（与 `dist/pushgo-v1.1.0.apk` 内容相同）。
+- 不含私有 Token 的公开通用包已发布到 GitHub Release v1.1.0（附件 `pushgo-v1.2.0-public.apk`），本地副本位于 `dist/pushgo-v1.2.0-public.apk`。
 
 ### 新界面结构
 - **应用图标**：换为你指定的「薄荷奶油铃声聊天图标.png」，已去掉原图四周黑角并适配 Android 自适应图标（圆形/圆角方形遮罩下均无黑边）。状态栏小图标与控制中心磁贴保留单色铃铛（Android 状态栏图标规范要求单色剪影）。
@@ -33,8 +44,8 @@
 
 ## 1. 交付文件
 
-- GitHub Release v1.1.0 附件为公开通用版 `pushgo-v1.1.0-public.apk`（不含私有 Token，下载后在设置中粘贴 Token 即可）；本机免填 Token 包仍位于本地 `dist/推送助手-v1.1.0.apk`（不上传公开仓库）。
-- 开发者本机免填 Token 测试包：`dist/推送助手-v1.1.0.apk`（仅本机保存，已被 .gitignore 忽略，不上传 GitHub；与 Release 附件使用同一签名密钥，可互相覆盖安装）。
+- GitHub Release v1.1.0 附件为公开通用版 `pushgo-v1.2.0-public.apk`（不含私有 Token，下载后在设置中粘贴 Token 即可）；本机免填 Token 包仍位于本地 `dist/推送助手-v1.2.0.apk`（不上传公开仓库）。
+- 开发者本机免填 Token 测试包：`dist/推送助手-v1.2.0.apk`（仅本机保存，已被 .gitignore 忽略，不上传 GitHub；与 Release 附件使用同一签名密钥，可互相覆盖安装）。
 - 详细验证结果见 [测试报告.md](测试报告.md)
 - Android 源码：`PushAssistant/`
 - 服务端源码与部署脚本：`push-server/`（远端部署在 `/opt/push-relay/server.py`）
@@ -124,7 +135,7 @@
 
 ## 4. 荣耀手机（与你截图机型一致）首次使用步骤
 
-1. 把 `dist/推送助手-v1.1.0.apk` 发到手机安装（提示“未知来源”时允许当前文件管理器安装）。
+1. 把 `dist/推送助手-v1.2.0.apk` 发到手机安装（提示“未知来源”时允许当前文件管理器安装）。
 2. 打开「推送助手」，允许**通知权限**。
 3. 点「电池优化白名单」→ 允许。
 4. 点「磁贴/自启说明」→「去应用启动管理」（或手动进 设置 → 应用 → 应用启动管理）：
@@ -208,7 +219,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\PushAssistant\scripts\
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\PushAssistant\scripts\build-apk.ps1 -NoEmbeddedToken
 ```
 
-输出位于 `PushAssistant/build-output/pushgo-v1.1.0-public.apk`。如果你 fork 了仓库在别的电脑上自行构建，缺少 keystore.properties 时脚本会用 debug 签名回退（自测够用；正式发布请配置自己的签名）。
+输出位于 `PushAssistant/build-output/pushgo-v1.2.0-public.apk`。如果你 fork 了仓库在别的电脑上自行构建，缺少 keystore.properties 时脚本会用 debug 签名回退（自测够用；正式发布请配置自己的签名）。
 
 如果手机通过 USB 连接电脑并开启了 USB 调试：
 

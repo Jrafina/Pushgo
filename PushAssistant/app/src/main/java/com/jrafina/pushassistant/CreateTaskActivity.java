@@ -3,51 +3,75 @@ package com.jrafina.pushassistant;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.app.DatePickerDialog;
-import android.app.TimePickerDialog;
+import android.content.Context;
+import android.content.Intent;
+import android.content.res.ColorStateList;
+import android.graphics.Color;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
 import android.view.Gravity;
+import android.view.View;
+import android.view.KeyEvent;
+import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.EditText;
-import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-import java.util.Calendar;
+import com.jrafina.pushassistant.net.AiClient;
+
 import java.util.TimeZone;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** Form for 1. push time, 2. title, 3. content — saved to the remote server, never locally timed. */
+/** Minimal AI flow: auto-popup keyboard -> ONE top input box -> Enter -> AI parse -> server scheduled task. */
 @SuppressLint("SetTextI18n")
 public class CreateTaskActivity extends Activity {
-    private EditText etTitle, etBody;
-    private TextView tvRunAt;
-    private Button btnSave;
-    private long selectedRunAt;
-    private boolean saving = false;
+    private EditText etSentence;
+    private ProgressBar progressBar;
+    private TextView tvStatus, tvResult;
+    private LinearLayout aiSettingLink;
+    private boolean parsing = false;
+    private boolean destroyed = false;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private ExecutorService ioExecutor;
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         Ui.excludeFromRecents(this);
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
+            | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         ioExecutor = Executors.newSingleThreadExecutor(r -> {
-            Thread t = new Thread(r, "create-task-http");
+            Thread t = new Thread(r, "ai-reminder-parse");
             t.setDaemon(true);
             return t;
         });
-        Calendar def = Calendar.getInstance();
-        def.add(Calendar.MINUTE, 10);
-        def.set(Calendar.SECOND, 0);
-        def.set(Calendar.MILLISECOND, 0);
-        selectedRunAt = def.getTimeInMillis();
         buildUi();
+        etSentence.requestFocus();
+        mainHandler.postDelayed(this::showKeyboard, 150L);
+        mainHandler.postDelayed(this::showKeyboard, 450L);
+    }
+
+    private void showKeyboard() {
+        if (destroyed || parsing || etSentence == null) return;
+        etSentence.requestFocus();
+        try {
+            InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) imm.showSoftInput(etSentence, InputMethodManager.SHOW_IMPLICIT);
+        } catch (Throwable ignored) {}
+    }
+
+    private void hideKeyboard() {
+        try {
+            InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null && etSentence != null) imm.hideSoftInputFromWindow(etSentence.getWindowToken(), 0);
+        } catch (Throwable ignored) {}
     }
 
     @Override protected void onResume() {
@@ -56,6 +80,8 @@ public class CreateTaskActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        destroyed = true;
+        mainHandler.removeCallbacksAndMessages(null);
         if (ioExecutor != null) ioExecutor.shutdownNow();
         super.onDestroy();
     }
@@ -63,198 +89,152 @@ public class CreateTaskActivity extends Activity {
     private void buildUi() {
         ScrollView sv = new ScrollView(this);
         sv.setBackgroundColor(Ui.BG);
+        sv.setFillViewport(true);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(Ui.dp(this, 16), Ui.dp(this, 12), Ui.dp(this, 16), Ui.dp(this, 32));
+        root.setPadding(Ui.dp(this, 18), Ui.dp(this, 12), Ui.dp(this, 18), Ui.dp(this, 40));
         sv.addView(root);
         setContentView(sv);
 
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPadding(0, 0, 0, Ui.dp(this, 14));
+        bar.setPadding(0, 0, 0, Ui.dp(this, 16));
         bar.addView(Ui.iconButton(this, R.drawable.ic_back_arrow, "返回", v -> finish()));
-        TextView h = Ui.text(this, "新建定时推送", 22, Ui.TEXT, true);
-        h.setPadding(Ui.dp(this, 6), 0, 0, 0);
-        bar.addView(h);
+        TextView title = Ui.text(this, "新建安排", 22, Ui.TEXT, true);
+        title.setPadding(Ui.dp(this, 6), 0, 0, 0);
+        bar.addView(title, Ui.wrapWeight(this, 1f, 8));
+        TextView aiTag = Ui.text(this, "AI 解析", 12, Ui.ACCENT, true);
+        aiTag.setBackground(Ui.round(this, Ui.SOFT_BLUE, 10, 0));
+        aiTag.setPadding(Ui.dp(this, 10), Ui.dp(this, 5), Ui.dp(this, 10), Ui.dp(this, 5));
+        bar.addView(aiTag);
         root.addView(bar);
 
-        LinearLayout card = Ui.card(this);
-        card.setPadding(Ui.dp(this, 20), Ui.dp(this, 20), Ui.dp(this, 20), Ui.dp(this, 22));
+        // The ONLY input box at the top of the page.
+        etSentence = new EditText(this);
+        etSentence.setHint("输入一句话，例如：一分钟之后提醒我喝水");
+        etSentence.setTextSize(18);
+        etSentence.setTextColor(Ui.TEXT);
+        etSentence.setHintTextColor(0xFF98A2B8);
+        etSentence.setGravity(Gravity.TOP | Gravity.START);
+        etSentence.setMinLines(2);
+        etSentence.setMaxLines(4);
+        etSentence.setMinHeight(Ui.dp(this, 108));
+        etSentence.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        etSentence.setImeOptions(EditorInfo.IME_ACTION_GO);
+        etSentence.setImeActionLabel("AI解析", EditorInfo.IME_ACTION_GO);
+        etSentence.setPadding(Ui.dp(this, 18), Ui.dp(this, 16), Ui.dp(this, 18), Ui.dp(this, 16));
+        etSentence.setBackground(Ui.round(this, Color.WHITE, 16, 0xFF9DBBF9));
+        etSentence.setOnEditorActionListener((v, actionId, event) -> {
+            submitOnce();
+            return true;
+        });
+        etSentence.setOnKeyListener((v, keyCode, event) -> {
+            if (keyCode == KeyEvent.KEYCODE_ENTER) {
+                if (event.getAction() == KeyEvent.ACTION_DOWN) submitOnce();
+                return true; // Enter always means submit to AI, never insert a newline.
+            }
+            return false;
+        });
+        root.addView(etSentence, new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        TextView intro = Ui.text(this, "设定后由服务器定时执行，不在本机定时", 13, Ui.ACCENT, true);
-        intro.setBackground(Ui.round(this, Ui.SOFT_BLUE, 8, 0));
-        intro.setPadding(Ui.dp(this, 12), Ui.dp(this, 8), Ui.dp(this, 12), Ui.dp(this, 8));
-        card.addView(intro, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        LinearLayout statusRow = new LinearLayout(this);
+        statusRow.setOrientation(LinearLayout.HORIZONTAL);
+        statusRow.setGravity(Gravity.CENTER_VERTICAL);
+        statusRow.setPadding(Ui.dp(this, 4), Ui.dp(this, 22), Ui.dp(this, 4), 0);
+        progressBar = new ProgressBar(this);
+        progressBar.setIndeterminateTintList(ColorStateList.valueOf(Ui.ACCENT));
+        progressBar.setVisibility(ProgressBar.GONE);
+        LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(Ui.dp(this, 22), Ui.dp(this, 22));
+        pLp.setMargins(0, 0, Ui.dp(this, 10), 0);
+        statusRow.addView(progressBar, pLp);
+        tvStatus = Ui.text(this, "输入后点击键盘回车，AI 会自动解析并添加到服务器", 13, Ui.SUB, false);
+        tvStatus.setLineSpacing(0f, 1.3f);
+        statusRow.addView(tvStatus, Ui.wrapWeight(this, 1f, 0));
+        root.addView(statusRow);
 
-        TextView timeLabel = label("推送时间");
-        timeLabel.setPadding(0, Ui.dp(this, 20), 0, Ui.dp(this, 8));
-        card.addView(timeLabel);
-        LinearLayout timeBox = new LinearLayout(this);
-        timeBox.setOrientation(LinearLayout.HORIZONTAL);
-        timeBox.setGravity(Gravity.CENTER_VERTICAL);
-        timeBox.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 12));
-        timeBox.setBackground(Ui.round(this, 0xFFF7F8FC, 12, 0xFFD6E2FA));
-        timeBox.setMinimumHeight(Ui.dp(this, 56));
-        ImageView clock = new ImageView(this);
-        clock.setImageResource(R.drawable.ic_schedule_clock);
-        timeBox.addView(clock, new LinearLayout.LayoutParams(Ui.dp(this, 28), Ui.dp(this, 28)));
-        tvRunAt = Ui.text(this, Ui.fullTime(selectedRunAt), 17, Ui.TEXT, true);
-        tvRunAt.setPadding(Ui.dp(this, 12), 0, 0, 0);
-        timeBox.addView(tvRunAt, Ui.wrapWeight(this, 1f, 8));
-        timeBox.addView(Ui.text(this, "修改", 13, Ui.ACCENT, true));
-        timeBox.setOnClickListener(v -> pickDateTime());
-        card.addView(timeBox, fullWrap());
+        tvResult = Ui.text(this, "", 15, Ui.GREEN, true);
+        tvResult.setLineSpacing(0f, 1.4f);
+        tvResult.setPadding(Ui.dp(this, 16), Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 14));
+        tvResult.setBackground(Ui.round(this, 0xFFEAF8F0, 14, 0xFFC5EBD3));
+        tvResult.setVisibility(View.GONE);
+        LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rLp.setMargins(0, Ui.dp(this, 18), 0, 0);
+        root.addView(tvResult, rLp);
 
-        TextView quickLabel = label("快捷时间");
-        quickLabel.setPadding(0, Ui.dp(this, 14), 0, 0);
-        card.addView(quickLabel);
-        LinearLayout chips = new LinearLayout(this);
-        chips.setOrientation(LinearLayout.HORIZONTAL);
-        chips.setGravity(Gravity.CENTER_VERTICAL);
-        addChip(chips, "1分钟后", 1, 8);
-        addChip(chips, "5分钟后", 5, 8);
-        addChip(chips, "30分钟后", 30, 0);
-        card.addView(chips, fullWrap());
-
-        TextView titleLabel = label("推送标题");
-        titleLabel.setPadding(0, Ui.dp(this, 20), 0, Ui.dp(this, 8));
-        card.addView(titleLabel);
-        etTitle = new EditText(this);
-        etTitle.setHint("例如：喝水提醒");
-        etTitle.setTextSize(15);
-        etTitle.setTextColor(Ui.TEXT);
-        etTitle.setHintTextColor(0xFFA2AABD);
-        etTitle.setSingleLine(true);
-        etTitle.setImeOptions(EditorInfo.IME_ACTION_NEXT);
-        etTitle.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-        styleInput(etTitle);
-        card.addView(etTitle, fullWrap());
-
-        TextView bodyLabel = label("推送内容");
-        bodyLabel.setPadding(0, Ui.dp(this, 20), 0, Ui.dp(this, 8));
-        card.addView(bodyLabel);
-        etBody = new EditText(this);
-        etBody.setHint("例如：记得起身倒一杯温水");
-        etBody.setTextSize(15);
-        etBody.setTextColor(Ui.TEXT);
-        etBody.setHintTextColor(0xFFA2AABD);
-        etBody.setGravity(Gravity.TOP | Gravity.START);
-        etBody.setMinLines(3);
-        etBody.setMaxLines(8);
-        etBody.setMinHeight(Ui.dp(this, 112));
-        etBody.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-        styleInput(etBody);
-        card.addView(etBody, fullWrap());
-
-        TextView tzNote = label("当前时区：" + TimeZone.getDefault().getID()
-            + "。服务器按绝对时间执行；若到点时手机断网，消息会留在服务器，手机恢复联网后自动补收提醒。");
-        tzNote.setTextSize(12);
-        tzNote.setTextColor(Ui.SUB);
-        tzNote.setLineSpacing(0f, 1.35f);
-        tzNote.setPadding(0, Ui.dp(this, 16), 0, Ui.dp(this, 6));
-        card.addView(tzNote);
-
-        btnSave = Ui.button(this, "保存到服务器并定时", true);
-        btnSave.setTextSize(15);
-        btnSave.setOnClickListener(v -> saveToServer());
-        card.addView(btnSave, fullWrapTop(12));
-
-        root.addView(card, Ui.cardLp(this));
+        aiSettingLink = new LinearLayout(this);
+        aiSettingLink.setGravity(Gravity.CENTER);
+        aiSettingLink.setPadding(Ui.dp(this, 16), Ui.dp(this, 24), Ui.dp(this, 16), Ui.dp(this, 16));
+        TextView linkText = Ui.text(this, "AI 解析服务设置（Base URL / API Key / 模型）", 12, Ui.ACCENT, false);
+        aiSettingLink.addView(linkText);
+        aiSettingLink.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
+        root.addView(aiSettingLink);
     }
 
-    private TextView label(String s) {
-        return Ui.text(this, s, 14, Ui.TEXT, true);
-    }
-
-    private void styleInput(EditText e) {
-        e.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 12));
-        e.setBackground(Ui.round(this, 0xFFF7F8FC, 12, 0xFFDDE4EF));
-    }
-
-    private LinearLayout.LayoutParams fullWrap() {
-        return new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-    }
-
-    private LinearLayout.LayoutParams fullWrapTop(int topDp) {
-        LinearLayout.LayoutParams lp = fullWrap();
-        lp.setMargins(0, Ui.dp(this, topDp), 0, 0);
-        return lp;
-    }
-
-    private void addChip(LinearLayout row, String text, int minutes, int rightMargin) {
-        Button b = Ui.button(this, text, false);
-        b.setTextSize(13);
-        b.setPadding(Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8));
-        b.setOnClickListener(v -> setQuickMinutes(minutes));
-        row.addView(b, Ui.btnWeight(this, rightMargin));
-    }
-
-    private void setQuickMinutes(int mins) {
-        Calendar c = Calendar.getInstance();
-        c.add(Calendar.MINUTE, mins);
-        c.set(Calendar.SECOND, 0);
-        c.set(Calendar.MILLISECOND, 0);
-        selectedRunAt = c.getTimeInMillis();
-        updateTimeText();
-    }
-
-    private void updateTimeText() {
-        tvRunAt.setText(Ui.fullTime(selectedRunAt));
-    }
-
-    private void pickDateTime() {
-        Calendar c = Calendar.getInstance();
-        c.setTimeInMillis(selectedRunAt);
-        DatePickerDialog dp = new DatePickerDialog(this, (view, year, month, dayOfMonth) -> {
-            c.set(Calendar.YEAR, year);
-            c.set(Calendar.MONTH, month);
-            c.set(Calendar.DAY_OF_MONTH, dayOfMonth);
-            new TimePickerDialog(this, (tv, hourOfDay, minute) -> {
-                c.set(Calendar.HOUR_OF_DAY, hourOfDay);
-                c.set(Calendar.MINUTE, minute);
-                c.set(Calendar.SECOND, 0);
-                c.set(Calendar.MILLISECOND, 0);
-                selectedRunAt = c.getTimeInMillis();
-                updateTimeText();
-            }, c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE), true).show();
-        }, c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH));
-        dp.getDatePicker().setMinDate(System.currentTimeMillis() - 24L * 3600_000L);
-        dp.show();
-    }
-
-    private void saveToServer() {
-        if (saving) return;
-        String title = etTitle.getText().toString().trim();
-        String body = etBody.getText().toString().trim();
-        if (title.isEmpty()) { Ui.toast(this, "请填写推送标题"); etTitle.requestFocus(); return; }
-        if (body.isEmpty()) { Ui.toast(this, "请填写推送内容"); etBody.requestFocus(); return; }
-        if (selectedRunAt < System.currentTimeMillis() - 30_000L) {
-            Ui.toast(this, "推送时间不能早于当前时间，请重新选择或点快捷时间");
+    private void submitOnce() {
+        if (parsing || destroyed) return;
+        String sentence = etSentence.getText().toString().trim();
+        if (sentence.isEmpty()) { Ui.toast(this, "请先输入一句提醒内容"); return; }
+        if (!Prefs.isAiConfigured(this)) {
+            hideKeyboard();
+            new AlertDialog.Builder(this)
+                .setTitle("请先配置 AI 解析服务")
+                .setMessage("需要在「设置」中填写 AI Base URL 和 API Key，并点击「查询模型」选择一个模型，才能使用一句话自动解析。\n\n配置好后返回本页，你刚才输入的话会保留，直接点回车即可。")
+                .setPositiveButton("去设置", (d, w) -> startActivity(new Intent(this, SettingsActivity.class)))
+                .setNegativeButton("取消", null).show();
             return;
         }
 
-        saving = true;
-        btnSave.setEnabled(false);
-        btnSave.setText("正在保存到服务器…");
-        long runAt = selectedRunAt;
+        final String baseUrl = Prefs.getAiBaseUrl(this);
+        final String apiKey = Prefs.getAiApiKey(this);
+        final String model = Prefs.getAiModel(this);
+        parsing = true;
+        etSentence.setEnabled(false);
+        progressBar.setVisibility(ProgressBar.VISIBLE);
+        tvStatus.setText("AI（" + model + "）正在理解时间、标题与内容…");
+        tvStatus.setTextColor(Ui.SUB);
+        tvResult.setVisibility(View.GONE);
+        hideKeyboard();
+
         ioExecutor.execute(() -> {
             try {
-                ScheduledTask t = TaskApi.create(this, title, body, runAt);
+                final AiClient.ParsedReminder parsed = AiClient.parseReminder(
+                    sentence, baseUrl, apiKey, model, TimeZone.getDefault());
+                if (destroyed) return; // User pressed Back: do not silently schedule an unwanted task.
                 mainHandler.post(() -> {
-                    Ui.toast(this, "已保存到服务器 · 在左上角菜单「已安排」可查看");
-                    setResult(RESULT_OK);
-                    finish();
+                    if (!destroyed) tvStatus.setText("解析完成，正在保存到远端服务器…");
                 });
-            } catch (Throwable e) {
+                // TaskApi.create persists on the remote server with clock-offset compensation (never local alarms).
+                TaskApi.create(this, parsed.title, parsed.body, parsed.runAtLocalMs);
                 mainHandler.post(() -> {
-                    saving = false;
-                    btnSave.setEnabled(true);
-                    btnSave.setText("保存到服务器并定时");
+                    if (destroyed) return;
+                    progressBar.setVisibility(View.GONE);
+                    tvStatus.setText("已添加成功，由服务器到点推送");
+                    tvStatus.setTextColor(Ui.GREEN);
+                    tvResult.setText("✓ " + parsed.title + "\n" + parsed.body + "\n推送时间：" + parsed.formattedTime);
+                    tvResult.setVisibility(View.VISIBLE);
+                    Ui.toast(this, "已安排：" + parsed.formattedTime);
+                    mainHandler.postDelayed(() -> { if (!destroyed) finish(); }, 1100L);
+                });
+            } catch (final Throwable e) {
+                mainHandler.post(() -> {
+                    if (destroyed) return;
+                    parsing = false;
+                    etSentence.setEnabled(true);
+                    progressBar.setVisibility(View.GONE);
+                    String msg = e.getMessage() == null ? String.valueOf(e) : e.getMessage();
+                    tvStatus.setText("解析/保存失败，可修改后再次回车重试");
+                    tvStatus.setTextColor(Ui.RED);
+                    etSentence.requestFocus();
                     new AlertDialog.Builder(this)
-                        .setTitle("保存到服务器失败")
-                        .setMessage(e.getMessage() + "\n\n提示：任务不会在本机本地定时，请确认网络、服务器地址和 Token 正确后重试。")
-                        .setPositiveButton("知道了", null).show();
+                        .setTitle("AI 自动添加失败")
+                        .setMessage(msg + "\n\n提示：你刚才输入的内容已保留，没有创建任何本地定时。")
+                        .setPositiveButton("重试", (d, w) -> submitOnce())
+                        .setNegativeButton("修改输入", null)
+                        .setNeutralButton("AI 设置", (d, w) -> startActivity(new Intent(this, SettingsActivity.class)))
+                        .show();
                 });
             }
         });

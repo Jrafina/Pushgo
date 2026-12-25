@@ -4,6 +4,10 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Build;
 
+import org.json.JSONArray;
+
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 public final class Prefs {
@@ -55,6 +59,42 @@ public final class Prefs {
         if (custom != null && !custom.trim().isEmpty()) return custom.trim();
         String model = (Build.MODEL == null ? "Android" : Build.MODEL.trim());
         return model.length() > 48 ? model.substring(0, 48) : model;
+    }
+
+    // ---- AI one-sentence reminder parsing settings ----
+    public static String getAiBaseUrl(Context c) { return sp(c).getString("ai_base_url", "").trim(); }
+    public static String getAiApiKey(Context c) { return sp(c).getString("ai_api_key", "").trim(); }
+    public static String getAiModel(Context c) { return sp(c).getString("ai_model", "").trim(); }
+
+    public static void saveAiConnection(Context c, String baseUrl, String apiKey) {
+        sp(c).edit().putString("ai_base_url", baseUrl == null ? "" : baseUrl.trim())
+            .putString("ai_api_key", apiKey == null ? "" : apiKey.trim()).apply();
+    }
+
+    public static void setAiModel(Context c, String model) {
+        sp(c).edit().putString("ai_model", model == null ? "" : model.trim()).apply();
+    }
+
+    public static boolean isAiConfigured(Context c) {
+        return !getAiBaseUrl(c).isEmpty() && !getAiApiKey(c).isEmpty() && !getAiModel(c).isEmpty();
+    }
+
+    public static void setAiModelsList(Context c, List<String> models) {
+        JSONArray arr = new JSONArray();
+        if (models != null) for (String m : models) arr.put(m);
+        sp(c).edit().putString("ai_models_json", arr.toString()).apply();
+    }
+
+    public static List<String> getAiModelsList(Context c) {
+        List<String> out = new ArrayList<>();
+        try {
+            JSONArray arr = new JSONArray(sp(c).getString("ai_models_json", "[]"));
+            for (int i = 0; i < arr.length() && i < 500; i++) {
+                String s = arr.optString(i, "").trim();
+                if (!s.isEmpty()) out.add(s);
+            }
+        } catch (Throwable ignored) {}
+        return out;
     }
 
     public static int getHeartbeatSec(Context c) {
