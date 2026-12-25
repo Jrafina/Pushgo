@@ -40,6 +40,7 @@ public class PushService extends Service {
     public static final String ACTION_STOP = "com.jrafina.pushassistant.action.STOP";
     public static final String ACTION_RELOAD = "com.jrafina.pushassistant.action.RELOAD";
     public static final String ACTION_RECONNECT = "com.jrafina.pushassistant.action.RECONNECT";
+    public static final String ACTION_APPLY_PREFS = "com.jrafina.pushassistant.action.APPLY_PREFS";
 
     private HandlerThread thread;
     private Handler handler;
@@ -98,6 +99,14 @@ public class PushService extends Service {
         if (ACTION_STOP.equals(action)) {
             stopForUser();
             return START_NOT_STICKY;
+        }
+        if (ACTION_APPLY_PREFS.equals(action)) {
+            if (Prefs.isEnabled(this) && handler != null) {
+                handler.post(new Runnable() {
+                    @Override public void run() { renewWakeLockIfNeeded(); scheduleHeartbeat(); }
+                });
+            }
+            return Prefs.isEnabled(this) ? START_STICKY : START_NOT_STICKY;
         }
         if (!Prefs.isEnabled(this)) {
             // Stale intent or system redelivery after an explicit user stop.
@@ -256,6 +265,8 @@ public class PushService extends Service {
                 connected = true;
                 reconnectAttempt = 0L;
                 RuntimeState.lastConnectedAt = System.currentTimeMillis();
+                long srvTime = o.optLong("server_time", 0L);
+                if (srvTime > 0) Prefs.setServerClockOffset(this, srvTime - System.currentTimeMillis());
                 RuntimeState.state = "CONNECTED";
                 RuntimeState.detail = "已连接 · 正在实时接收消息";
                 RuntimeState.lastError = "";
@@ -263,6 +274,9 @@ public class PushService extends Service {
                 updateForeground("已连接 · 实时接收推送消息");
                 scheduleHeartbeat(); // Reset heartbeat timer from a freshly active link.
                 StateBus.stateChanged(this);
+                StateBus.tasksChanged(this); // Refresh server task cache after reconnect.
+            } else if ("tasks_changed".equals(type)) {
+                StateBus.tasksChanged(this);
             } else if ("pong".equals(type)) {
                 RuntimeState.lastPongAt = System.currentTimeMillis();
             } else if ("message".equals(type)) {

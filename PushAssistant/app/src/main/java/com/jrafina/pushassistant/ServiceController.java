@@ -32,6 +32,13 @@ public final class ServiceController {
         StateBus.stateChanged(c);
     }
 
+    public static void applyPreferences(Context c) {
+        if (!Prefs.isEnabled(c) || !RuntimeState.serviceRunning) return;
+        try {
+            c.startService(new Intent(c, PushService.class).setAction(PushService.ACTION_APPLY_PREFS));
+        } catch (RuntimeException ignored) {}
+    }
+
     public static void reload(Context c) {
         if (!Prefs.isEnabled(c)) return;
         Intent i = new Intent(c, PushService.class).setAction(PushService.ACTION_RELOAD);

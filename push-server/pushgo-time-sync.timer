@@ -1,0 +1,11 @@
+[Unit]
+Description=Run HTTPS clock sync every 15 minutes
+
+[Timer]
+OnCalendar=*-*-* *:0/15:00
+OnBootSec=30s
+Persistent=true
+Unit=pushgo-time-sync.service
+
+[Install]
+WantedBy=timers.target

@@ -68,6 +68,22 @@ public final class Prefs {
     public static boolean isFullScreenWake(Context c) { return sp(c).getBoolean("full_screen_wake", false); }
 
     public static long getLastSeq(Context c) { return sp(c).getLong("last_seq", 0L); }
+
+    /** server_epoch_ms - phone_epoch_ms, learned from hello_ok and task API responses. */
+    public static long getServerClockOffset(Context c) {
+        return sp(c).getLong("clock_offset_ms", 0L);
+    }
+
+    public static void setServerClockOffset(Context c, long offsetMs) {
+        if (Math.abs(offsetMs) > 24L * 3600_000L) return;
+        long prev = getServerClockOffset(c);
+        if (Math.abs(offsetMs - prev) > 400L) { // Avoid flash writes for tiny network RTT jitter.
+            sp(c).edit().putLong("clock_offset_ms", offsetMs).apply();
+        }
+    }
+
+    public static long toServerEpoch(Context c, long localMs) { return localMs + getServerClockOffset(c); }
+    public static long toLocalEpoch(Context c, long serverMs) { return serverMs - getServerClockOffset(c); }
     public static long getReceivedCount(Context c) { return sp(c).getLong("received_count", 0L); }
 
     public static void onMessageAccepted(Context c, long seq) {

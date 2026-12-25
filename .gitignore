@@ -23,3 +23,6 @@ dist/
 .idea/
 *.iml
 .vscode/
+__pycache__/
+*.pyc
+push-server/.test-push-*

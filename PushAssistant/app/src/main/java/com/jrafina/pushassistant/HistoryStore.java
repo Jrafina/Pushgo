@@ -97,6 +97,26 @@ public final class HistoryStore {
         }
     }
 
+    public static Entry findBySeq(Context c, long seq) {
+        if (seq <= 0) return null;
+        synchronized (LOCK) {
+            for (Entry e : loadLocked(c)) {
+                if (e.seq == seq) return e;
+            }
+            return null;
+        }
+    }
+
+    public static void removeBySeq(Context c, long seq) {
+        synchronized (LOCK) {
+            List<Entry> list = loadLocked(c);
+            for (int i = list.size() - 1; i >= 0; i--) {
+                if (list.get(i).seq == seq) list.remove(i);
+            }
+            persistLocked(c, list);
+        }
+    }
+
     public static void clear(Context c) {
         synchronized (LOCK) {
             cache = new ArrayList<>();

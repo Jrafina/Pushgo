@@ -6,6 +6,8 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.media.AudioAttributes;
 import android.media.RingtoneManager;
@@ -20,6 +22,8 @@ public final class NotificationHelper {
     public static final String CHANNEL_ALERT = "push_alert_v1";
     public static final String CHANNEL_SILENT = "push_silent_v1";
     public static final int FOREGROUND_ID = 1001;
+
+    private static volatile Bitmap sLargeIcon;
 
     private NotificationHelper() {}
 
@@ -94,6 +98,9 @@ public final class NotificationHelper {
         Intent open = new Intent(c, MainActivity.class)
             .setAction("com.jrafina.pushassistant.OPEN_MESSAGE")
             .putExtra("seq", seq)
+            .putExtra("title", title)
+            .putExtra("body", body)
+            .putExtra("ts", ts)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         int notificationId = Prefs.nextNotificationId(c);
         PendingIntent openPi = PendingIntent.getActivity(c, notificationId, open,
@@ -111,6 +118,17 @@ public final class NotificationHelper {
             .setColor(Color.parseColor("#1F65F5"))
             .setContentIntent(openPi)
             .setShowWhen(true);
+        Bitmap large = sLargeIcon;
+        if (large == null) {
+            try {
+                Bitmap raw = BitmapFactory.decodeResource(c.getResources(), R.drawable.ic_launcher_art);
+                if (raw != null) {
+                    large = Bitmap.createScaledBitmap(raw, 128, 128, true);
+                    sLargeIcon = large;
+                }
+            } catch (Throwable ignored) {}
+        }
+        if (large != null) b.setLargeIcon(large);
         if (ts > 0) b.setWhen(ts);
 
         if (Prefs.isFullScreenWake(c) && canUseFullScreenIntent(c)) {

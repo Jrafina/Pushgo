@@ -47,7 +47,7 @@ $apk = Join-Path $stage "app\build\outputs\apk\release\app-release.apk"
 if (Test-Path $apk) {
     $destDir = Join-Path $projectRoot "build-output"
     New-Item -ItemType Directory -Force -Path $destDir | Out-Null
-    $name = if ($NoEmbeddedToken) { "pushgo-1.0.0-public.apk" } else { "push-assistant-1.0.0.apk" }
+    $name = if ($NoEmbeddedToken) { "pushgo-v1.1.0-public.apk" } else { "pushgo-v1.1.0.apk" }
     $dest = Join-Path $destDir $name
     Copy-Item $apk $dest -Force
     Write-Output ("APK=" + $dest)

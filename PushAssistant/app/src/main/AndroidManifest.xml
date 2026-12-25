@@ -43,6 +43,26 @@
         </activity>
 
         <activity
+            android:name=".SettingsActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:label="设置"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".MessageDetailActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:label="消息详情" />
+
+        <activity
+            android:name=".CreateTaskActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:label="新建定时推送"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
             android:name=".WakeAlertActivity"
             android:excludeFromRecents="true"
             android:exported="false"

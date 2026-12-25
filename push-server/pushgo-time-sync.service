@@ -1,0 +1,11 @@
+[Unit]
+Description=HTTPS clock synchronization for pushgo scheduled tasks (when UDP NTP blocked)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -u /opt/push-relay/time_sync.py --apply
+Nice=10
+TimeoutStartSec=25
+NoNewPrivileges=false

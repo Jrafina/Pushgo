@@ -29,6 +29,21 @@ MAX_QUEUE = 10000
 MAX_STORED = 5000
 RATE_LIMIT = 60
 RATE_WINDOW = 60.0
+TASK_RATE_LIMIT = 120
+MAX_PENDING_TASKS = 5000
+TASK_RUN_AT_PAST_MS = 60 * 1000
+TASK_RUN_AT_FUTURE_MS = 5 * 365 * 24 * 3600 * 1000
+TASK_DEFAULT_TITLE = "定时提醒"
+TASK_DEFAULT_TTL = 604800
+TASK_SCHEDULER_BATCH = 50
+TASK_FINISHED_MAX_AGE_MS = 30 * 86400 * 1000
+TASK_FINISHED_KEEP = 2000
+TASK_FIELDS = (
+    "id", "title", "body", "channel", "priority", "ttl",
+    "run_at", "created_at", "status", "sent_at", "cancelled_at", "message_seq",
+)
+SCHEDULED_MSG_NAMESPACE = uuid.NAMESPACE_URL
+SCHEDULED_MSG_PREFIX = "pushgo-scheduled-task:"
 HELLO_TIMEOUT = 15.0
 IDLE_PING_AFTER = 300.0
 IDLE_CLOSE_AFTER = 600.0
@@ -110,7 +125,7 @@ def normalize_route(path):
 def http_response(status, obj=None, extra_headers=None, raw_body=None):
     reasons = {
         200: "OK", 204: "No Content", 400: "Bad Request", 401: "Unauthorized",
-        404: "Not Found", 405: "Method Not Allowed", 413: "Payload Too Large",
+        404: "Not Found", 405: "Method Not Allowed", 409: "Conflict", 413: "Payload Too Large",
         429: "Too Many Requests", 500: "Internal Server Error",
         503: "Service Unavailable",
     }
@@ -216,6 +231,8 @@ class PushServer:
         self.connections = {}
         self._conn_ids = itertools.count(1)
         self.limiter = RateLimiter()
+        self.task_limiter = RateLimiter(limit=TASK_RATE_LIMIT, window=RATE_WINDOW)
+        self.task_event = None
         self.total_acks = 0
         self.stopping = False
         db_dir = os.path.dirname(os.path.abspath(db_path))
@@ -237,6 +254,24 @@ class PushServer:
         )
         self.db.execute("CREATE INDEX IF NOT EXISTS idx_messages_channel_seq ON messages(channel, seq)")
         self.db.execute("CREATE INDEX IF NOT EXISTS idx_messages_expires_at ON messages(expires_at)")
+        self.db.execute(
+            "CREATE TABLE IF NOT EXISTS scheduled_tasks ("
+            "id TEXT PRIMARY KEY, "
+            "title TEXT NOT NULL, "
+            "body TEXT NOT NULL, "
+            "channel TEXT NOT NULL, "
+            "priority TEXT NOT NULL DEFAULT 'high', "
+            "ttl INTEGER NOT NULL, "
+            "run_at INTEGER NOT NULL, "
+            "created_at INTEGER NOT NULL, "
+            "status TEXT NOT NULL DEFAULT 'pending', "
+            "sent_at INTEGER, "
+            "cancelled_at INTEGER, "
+            "message_seq INTEGER)"
+        )
+        self.db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_scheduled_tasks_status_run_at ON scheduled_tasks(status, run_at)"
+        )
         self.db.commit()
         self.cleanup()
 
@@ -250,6 +285,18 @@ class PushServer:
             ).fetchone()
             if cutoff_row is not None:
                 self.db.execute("DELETE FROM messages WHERE seq < ?", (cutoff_row[0],))
+            # Only finished tasks are aged/pruned here; pending tasks are never deleted.
+            self.db.execute(
+                "DELETE FROM scheduled_tasks WHERE status != 'pending' AND "
+                "COALESCE(sent_at, cancelled_at, created_at) < ?",
+                (now - TASK_FINISHED_MAX_AGE_MS,),
+            )
+            self.db.execute(
+                "DELETE FROM scheduled_tasks WHERE status != 'pending' AND id NOT IN ("
+                "SELECT id FROM scheduled_tasks WHERE status != 'pending' "
+                "ORDER BY COALESCE(sent_at, cancelled_at, created_at) DESC, created_at DESC LIMIT ?)",
+                (TASK_FINISHED_KEEP,),
+            )
             self.db.commit()
             self.db.execute("PRAGMA wal_checkpoint(PASSIVE)")
         except Exception:
@@ -271,6 +318,7 @@ class PushServer:
                 try:
                     self.cleanup()
                     self.limiter.prune()
+                    self.task_limiter.prune()
                     logger.info("cleanup done stored=%d online=%d", self.get_max_seq_and_count()[1], len(self.connections))
                 except Exception as e:
                     logger.error("cleanup failed err=%s", type(e).__name__)
@@ -393,6 +441,24 @@ class PushServer:
                         raise HttpError(405, "method_not_allowed", {"Allow": "POST"})
                     await self._handle_send(reader, writer, headers, client_ip)
                     return
+                if route == "/api/tasks":
+                    if method == "GET":
+                        await self._handle_tasks_list(reader, writer, headers, query, client_ip)
+                    elif method == "POST":
+                        await self._handle_task_create(reader, writer, headers, client_ip)
+                    else:
+                        raise HttpError(405, "method_not_allowed", {"Allow": "GET, POST"})
+                    return
+                if route == "/api/tasks/cancel":
+                    if method != "POST":
+                        raise HttpError(405, "method_not_allowed", {"Allow": "POST"})
+                    await self._handle_task_cancel(reader, writer, headers, client_ip)
+                    return
+                if route == "/api/tasks/delete":
+                    if method != "POST":
+                        raise HttpError(405, "method_not_allowed", {"Allow": "POST"})
+                    await self._handle_task_delete(reader, writer, headers, client_ip)
+                    return
                 if route == "/ws":
                     if method != "GET":
                         raise HttpError(405, "method_not_allowed", {"Allow": "GET"})
@@ -420,11 +486,13 @@ class PushServer:
         writer.write(data)
         await writer.drain()
 
-    async def _handle_send(self, reader, writer, headers, client_ip):
+    def _check_task_auth_and_rate(self, headers, client_ip):
         if not self._bearer_ok(headers.get("authorization")):
             raise HttpError(401, "unauthorized", {"WWW-Authenticate": "Bearer"})
-        if not self.limiter.allow(client_ip):
+        if not self.task_limiter.allow(client_ip):
             raise HttpError(429, "rate_limited")
+
+    async def _read_json_body(self, reader, headers):
         te = headers.get("transfer-encoding", "").lower().strip()
         if te and te != "identity":
             raise HttpError(400, "unsupported_transfer_encoding")
@@ -444,6 +512,100 @@ class PushServer:
             raise HttpError(400, "invalid_json")
         if not isinstance(data, dict):
             raise HttpError(400, "json_object_required")
+        return data
+
+    def _insert_message_sync(self, channel, title, body, ttl, priority, msg_id=None, ts=None, commit=True):
+        now = now_ms() if ts is None else int(ts)
+        now_sec = now // 1000
+        if msg_id is None:
+            msg_id = str(uuid.uuid4())
+        expires_at = (now_sec + int(ttl)) * 1000
+        cur = self.db.execute(
+            "INSERT INTO messages (id, channel, title, body, ts, expires_at, priority) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (msg_id, channel, title, body, now, expires_at, priority),
+        )
+        seq = int(cur.lastrowid)
+        if commit:
+            self.db.commit()
+        return {
+            "type": "message",
+            "seq": seq,
+            "id": msg_id,
+            "channel": channel,
+            "title": title,
+            "body": body,
+            "ts": now,
+            "priority": priority,
+        }
+
+    def _fanout_message(self, message):
+        encoded = json_text(message)
+        channel = message["channel"]
+        delivered = 0
+        for conn in list(self.connections.values()):
+            if conn.closing or conn.queue is None:
+                continue
+            if conn.channel == channel or channel == "*":
+                if conn.queue.qsize() > MAX_QUEUE:
+                    asyncio.create_task(conn.shutdown(1013, b"slow consumer"))
+                    continue
+                try:
+                    conn.queue.put_nowait(encoded)
+                    delivered += 1
+                except asyncio.QueueFull:
+                    pass
+        return delivered
+
+    def _publish_message_sync(self, channel, title, body, ttl, priority):
+        message = self._insert_message_sync(channel, title, body, ttl, priority, commit=True)
+        delivered = self._fanout_message(message)
+        return message, delivered
+
+    def _fanout_tasks_changed(self, channel):
+        encoded = json_text({"type": "tasks_changed", "at": now_ms()})
+        notified = 0
+        for conn in list(self.connections.values()):
+            if conn.closing or conn.queue is None:
+                continue
+            if conn.channel == channel or conn.channel == "*":
+                try:
+                    conn.queue.put_nowait(encoded)
+                    notified += 1
+                except asyncio.QueueFull:
+                    pass
+        return notified
+
+    def _wake_task_scheduler(self):
+        if self.task_event is not None:
+            self.task_event.set()
+
+    @staticmethod
+    def _row_to_task(row):
+        if row is None:
+            return None
+        task = dict(zip(TASK_FIELDS, row))
+        for k in ("ttl", "run_at", "created_at"):
+            task[k] = int(task[k])
+        for k in ("sent_at", "cancelled_at", "message_seq"):
+            if task[k] is not None:
+                task[k] = int(task[k])
+        return task
+
+    def _get_task_row(self, task_id):
+        return self.db.execute(
+            "SELECT " + ", ".join(TASK_FIELDS) + " FROM scheduled_tasks WHERE id = ?",
+            (task_id,),
+        ).fetchone()
+
+    def _get_task_dict(self, task_id):
+        return self._row_to_task(self._get_task_row(task_id))
+
+    async def _handle_send(self, reader, writer, headers, client_ip):
+        if not self._bearer_ok(headers.get("authorization")):
+            raise HttpError(401, "unauthorized", {"WWW-Authenticate": "Bearer"})
+        if not self.limiter.allow(client_ip):
+            raise HttpError(429, "rate_limited")
+        data = await self._read_json_body(reader, headers)
 
         title = data.get("title", "消息提醒")
         if not isinstance(title, str) or len(title) > 200:
@@ -461,50 +623,283 @@ class PushServer:
         if priority not in ("high", "normal"):
             raise HttpError(400, "invalid_priority")
 
-        now = now_ms()
-        now_sec = now // 1000
-        msg_id = str(uuid.uuid4())
-        expires_at = (now_sec + ttl) * 1000
         try:
-            cur = self.db.execute(
-                "INSERT INTO messages (id, channel, title, body, ts, expires_at, priority) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (msg_id, channel, title, body, now, expires_at, priority),
-            )
-            seq = int(cur.lastrowid)
-            self.db.commit()
+            message, delivered = self._publish_message_sync(channel, title, body, ttl, priority)
         except sqlite3.Error as e:
             logger.error("db insert failed err=%s", type(e).__name__)
             raise HttpError(500, "database_error")
 
-        message = {
-            "type": "message",
-            "seq": seq,
-            "id": msg_id,
-            "channel": channel,
-            "title": title,
-            "body": body,
-            "ts": now,
-            "priority": priority,
-        }
-        encoded = json_text(message)
-        delivered = 0
-        for conn in list(self.connections.values()):
-            if conn.closing or conn.queue is None:
-                continue
-            if channel == conn.channel or channel == "*":
-                if conn.queue.qsize() > MAX_QUEUE:
-                    asyncio.create_task(conn.shutdown(1013, b"slow consumer"))
-                    continue
-                try:
-                    conn.queue.put_nowait(encoded)
-                    delivered += 1
-                except asyncio.QueueFull:
-                    pass
         online = len(self.connections)
-        logger.info("send ok ip=%s seq=%d channel=%s delivered=%d online=%d", client_ip, seq, channel, delivered, online)
+        logger.info("send ok ip=%s seq=%d channel=%s delivered=%d online=%d", client_ip, message["seq"], channel, delivered, online)
         await self._write_http(writer, http_response(200, {
-            "ok": True, "seq": seq, "id": msg_id, "online": online, "delivered": delivered
+            "ok": True, "seq": message["seq"], "id": message["id"], "online": online, "delivered": delivered
         }))
+
+    async def _handle_tasks_list(self, reader, writer, headers, query, client_ip):
+        self._check_task_auth_and_rate(headers, client_ip)
+        status = query.get("status", ["all"])[-1]
+        if status not in ("pending", "all"):
+            raise HttpError(400, "invalid_status")
+        limit_raw = query.get("limit", ["500"])[-1].strip()
+        if not limit_raw.isdigit() or int(limit_raw) < 1:
+            raise HttpError(400, "invalid_limit")
+        limit = min(int(limit_raw), 500)
+
+        if status == "pending":
+            rows = self.db.execute(
+                "SELECT " + ", ".join(TASK_FIELDS) + " FROM scheduled_tasks "
+                "WHERE status = 'pending' ORDER BY run_at ASC, created_at ASC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        else:
+            rows = self.db.execute(
+                "SELECT " + ", ".join(TASK_FIELDS) + " FROM scheduled_tasks "
+                "ORDER BY CASE WHEN status = 'pending' THEN 0 ELSE 1 END ASC, "
+                "CASE WHEN status = 'pending' THEN run_at ELSE NULL END ASC, "
+                "CASE WHEN status = 'pending' THEN NULL ELSE COALESCE(sent_at, cancelled_at, created_at) END DESC, "
+                "created_at DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        await self._write_http(writer, http_response(200, {
+            "ok": True, "server_time": now_ms(), "tasks": [self._row_to_task(r) for r in rows]
+        }))
+
+    async def _handle_task_create(self, reader, writer, headers, client_ip):
+        self._check_task_auth_and_rate(headers, client_ip)
+        data = await self._read_json_body(reader, headers)
+
+        title = data.get("title", TASK_DEFAULT_TITLE)
+        if not isinstance(title, str):
+            raise HttpError(400, "invalid_title")
+        title = title.strip()
+        if not title or len(title) > 200:
+            raise HttpError(400, "invalid_title")
+        if "body" not in data or not isinstance(data["body"], str) or len(data["body"]) > 8000:
+            raise HttpError(400, "invalid_body")
+        body = data["body"]
+        now = now_ms()
+        run_at = data.get("run_at")
+        if isinstance(run_at, bool) or not isinstance(run_at, int):
+            raise HttpError(400, "invalid_run_at")
+        if run_at < now - TASK_RUN_AT_PAST_MS or run_at > now + TASK_RUN_AT_FUTURE_MS:
+            raise HttpError(400, "invalid_run_at")
+        channel = data.get("channel", "default")
+        if not valid_channel(channel, allow_wildcard=False):
+            raise HttpError(400, "invalid_channel")
+        priority = data.get("priority", "high")
+        if not isinstance(priority, str) or priority not in ("high", "normal"):
+            raise HttpError(400, "invalid_priority")
+        ttl = data.get("ttl", TASK_DEFAULT_TTL)
+        if isinstance(ttl, bool) or not isinstance(ttl, int) or not (60 <= ttl <= 2592000):
+            raise HttpError(400, "invalid_ttl")
+
+        task_id = str(uuid.uuid4())
+        try:
+            if self.db.in_transaction:
+                self.db.rollback()
+            self.db.execute("BEGIN IMMEDIATE")
+            cnt_row = self.db.execute(
+                "SELECT COUNT(*) FROM scheduled_tasks WHERE status = 'pending'"
+            ).fetchone()
+            if cnt_row and int(cnt_row[0]) >= MAX_PENDING_TASKS:
+                self.db.rollback()
+                raise HttpError(429, "too_many_pending_tasks")
+            self.db.execute(
+                "INSERT INTO scheduled_tasks "
+                "(id, title, body, channel, priority, ttl, run_at, created_at, status, sent_at, cancelled_at, message_seq) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', NULL, NULL, NULL)",
+                (task_id, title, body, channel, priority, ttl, run_at, now),
+            )
+            self.db.commit()
+        except HttpError:
+            raise
+        except sqlite3.Error as e:
+            if self.db.in_transaction:
+                self.db.rollback()
+            logger.error("task insert failed err=%s", type(e).__name__)
+            raise HttpError(500, "database_error")
+
+        task = self._get_task_dict(task_id)
+        self._wake_task_scheduler()
+        self._fanout_tasks_changed(channel)
+        logger.info("task created id=%s channel=%s run_at=%d status=pending", task_id, channel, run_at)
+        await self._write_http(writer, http_response(200, {"ok": True, "task": task}))
+
+    @staticmethod
+    def _extract_task_id(data):
+        task_id = data.get("id")
+        if not isinstance(task_id, str) or not task_id.strip() or len(task_id) > 64:
+            raise HttpError(400, "invalid_id")
+        return task_id.strip()
+
+    async def _handle_task_cancel(self, reader, writer, headers, client_ip):
+        self._check_task_auth_and_rate(headers, client_ip)
+        data = await self._read_json_body(reader, headers)
+        task_id = self._extract_task_id(data)
+        row = self._get_task_row(task_id)
+        if row is None:
+            raise HttpError(404, "task_not_found")
+        current = self._row_to_task(row)
+        if current["status"] == "sent":
+            raise HttpError(409, "task_already_sent")
+        if current["status"] == "cancelled":
+            await self._write_http(writer, http_response(200, {"ok": True, "task": current}))
+            return
+
+        now = now_ms()
+        try:
+            cur = self.db.execute(
+                "UPDATE scheduled_tasks SET status = 'cancelled', cancelled_at = ? WHERE id = ? AND status = 'pending'",
+                (now, task_id),
+            )
+            self.db.commit()
+            changed = cur.rowcount == 1
+        except sqlite3.Error as e:
+            self.db.rollback()
+            logger.error("task cancel failed id=%s err=%s", task_id, type(e).__name__)
+            raise HttpError(500, "database_error")
+
+        task = self._get_task_dict(task_id)
+        if changed:
+            self._wake_task_scheduler()
+            self._fanout_tasks_changed(current["channel"])
+            logger.info("task cancelled id=%s channel=%s status=cancelled", task_id, current["channel"])
+        await self._write_http(writer, http_response(200, {"ok": True, "task": task}))
+
+    async def _handle_task_delete(self, reader, writer, headers, client_ip):
+        self._check_task_auth_and_rate(headers, client_ip)
+        data = await self._read_json_body(reader, headers)
+        task_id = self._extract_task_id(data)
+        row = self._get_task_row(task_id)
+        if row is None:
+            raise HttpError(404, "task_not_found")
+        channel = row[3]
+        try:
+            cur = self.db.execute("DELETE FROM scheduled_tasks WHERE id = ?", (task_id,))
+            self.db.commit()
+            deleted = cur.rowcount == 1
+        except sqlite3.Error as e:
+            self.db.rollback()
+            logger.error("task delete failed id=%s err=%s", task_id, type(e).__name__)
+            raise HttpError(500, "database_error")
+        if not deleted:
+            raise HttpError(404, "task_not_found")
+        self._wake_task_scheduler()
+        self._fanout_tasks_changed(channel)
+        logger.info("task deleted id=%s channel=%s", task_id, channel)
+        await self._write_http(writer, http_response(200, {"ok": True, "deleted": True}))
+
+    @staticmethod
+    def scheduled_message_id(task_id):
+        return str(uuid.uuid5(SCHEDULED_MSG_NAMESPACE, SCHEDULED_MSG_PREFIX + task_id))
+
+    def _fire_task_sync(self, task_id):
+        # Single event-loop thread, NO await inside this transaction.
+        # Returns (fired_now, message_or_None, channel_or_None).
+        try:
+            if self.db.in_transaction:
+                self.db.rollback()
+            self.db.execute("BEGIN IMMEDIATE")
+            row = self.db.execute(
+                "SELECT " + ", ".join(TASK_FIELDS) + " FROM scheduled_tasks WHERE id = ?",
+                (task_id,),
+            ).fetchone()
+            task = self._row_to_task(row)
+            if task is None or task["status"] != "pending":
+                self.db.rollback()
+                return False, None, None
+
+            now = now_ms()
+            msg_id = self.scheduled_message_id(task_id)
+            existing = self.db.execute(
+                "SELECT seq, ts FROM messages WHERE id = ?", (msg_id,)
+            ).fetchone()
+            if existing is not None:
+                seq = int(existing[0])
+                cur = self.db.execute(
+                    "UPDATE scheduled_tasks SET status = 'sent', sent_at = ?, message_seq = ? "
+                    "WHERE id = ? AND status = 'pending'",
+                    (now, seq, task_id),
+                )
+                if cur.rowcount != 1:
+                    self.db.rollback()
+                    return False, None, None
+                self.db.commit()
+                logger.info("task recovered sent id=%s seq=%d channel=%s status=sent", task_id, seq, task["channel"])
+                return False, None, task["channel"]
+
+            message = self._insert_message_sync(
+                task["channel"], task["title"], task["body"], task["ttl"], task["priority"],
+                msg_id=msg_id, ts=now, commit=False,
+            )
+            cur = self.db.execute(
+                "UPDATE scheduled_tasks SET status = 'sent', sent_at = ?, message_seq = ? "
+                "WHERE id = ? AND status = 'pending'",
+                (now, message["seq"], task_id),
+            )
+            if cur.rowcount != 1:
+                self.db.rollback()
+                logger.warning("task claim race lost id=%s", task_id)
+                return False, None, None
+            self.db.commit()
+            return True, message, task["channel"]
+        except Exception as e:
+            if self.db.in_transaction:
+                self.db.rollback()
+            logger.error("task fire failed id=%s err=%s", task_id, type(e).__name__)
+            return False, None, None
+
+    def _trigger_due_tasks(self):
+        now = now_ms()
+        rows = self.db.execute(
+            "SELECT id, channel FROM scheduled_tasks WHERE status = 'pending' AND run_at <= ? "
+            "ORDER BY run_at ASC, created_at ASC LIMIT ?",
+            (now, TASK_SCHEDULER_BATCH),
+        ).fetchall()
+        fired = 0
+        for task_id, channel in rows:
+            fired_now, message, ch = self._fire_task_sync(task_id)
+            if fired_now and message is not None:
+                delivered = self._fanout_message(message)
+                self._fanout_tasks_changed(message["channel"])
+                fired += 1
+                logger.info(
+                    "task sent id=%s seq=%d channel=%s delivered=%d status=sent",
+                    task_id, message["seq"], message["channel"], delivered,
+                )
+            elif ch is not None:
+                # Recovered pre-existing message: do not re-fanout the message itself.
+                self._fanout_tasks_changed(ch)
+        return fired
+
+    async def scheduler_loop(self):
+        if self.task_event is None:
+            self.task_event = asyncio.Event()
+        while not self.stopping:
+            timeout = 1.0
+            try:
+                self._trigger_due_tasks()
+                # No await between Event.clear(), MIN(run_at) query and timeout calculation.
+                self.task_event.clear()
+                row = self.db.execute(
+                    "SELECT MIN(run_at) FROM scheduled_tasks WHERE status = 'pending'"
+                ).fetchone()
+                next_run_at = row[0] if row and row[0] is not None else None
+                if next_run_at is not None:
+                    timeout = min(60.0, max(0.05, (int(next_run_at) - now_ms()) / 1000.0))
+                else:
+                    timeout = 3600.0
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                logger.error("scheduler loop failed err=%s", type(e).__name__)
+                timeout = 1.0
+            try:
+                await asyncio.wait_for(self.task_event.wait(), timeout=timeout)
+            except asyncio.TimeoutError:
+                pass
+            except asyncio.CancelledError:
+                raise
 
     async def _handle_ws(self, reader, writer, headers, query, raw_path, client_ip):
         header_auth = self._bearer_ok(headers.get("authorization"))
@@ -843,6 +1238,7 @@ async def run_server(args):
         raise SystemExit("push-relay must listen on 127.0.0.1")
 
     server = PushServer(token, db_path)
+    server.task_event = asyncio.Event()
     stop_event = asyncio.Event()
     loop = asyncio.get_running_loop()
 
@@ -859,6 +1255,7 @@ async def run_server(args):
     srv = await asyncio.start_server(server.handle_client, host, port, limit=MAX_HTTP_HEAD)
     logger.info("push-relay listening on %s:%d version=1", host, port)
     cleanup_task = asyncio.create_task(server.cleanup_loop(stop_event))
+    scheduler_task = asyncio.create_task(server.scheduler_loop())
     try:
         await stop_event.wait()
     finally:
@@ -866,12 +1263,13 @@ async def run_server(args):
         srv.close()
         await srv.wait_closed()
         server.stopping = True
+        scheduler_task.cancel()
+        cleanup_task.cancel()
+        await asyncio.gather(scheduler_task, cleanup_task, return_exceptions=True)
         await asyncio.gather(
             *(c.shutdown(1001, b"server shutdown") for c in list(server.connections.values())),
             return_exceptions=True,
         )
-        cleanup_task.cancel()
-        await asyncio.gather(cleanup_task, return_exceptions=True)
         server.db.close()
 
 
