@@ -1,0 +1,9 @@
+{
+  "token": "replace_with_secrets_token_hex_24_bytes",
+  "port": 18765,
+  "wss_url": "wss://your-domain.example.com/push/ws",
+  "api_url": "https://your-domain.example.com/push/api/send",
+  "status_url": "https://your-domain.example.com/push/api/status",
+  "ssh_port": 22,
+  "host": "your-server-ip"
+}

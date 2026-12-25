@@ -1,0 +1,71 @@
+import groovy.json.JsonSlurper
+
+plugins {
+    id 'com.android.application'
+}
+
+def credsFile = rootProject.file('../.secrets/push-server.json')
+def creds = credsFile.exists() ? new JsonSlurper().parse(credsFile) : [:]
+def escapeJava = { String s -> (s ?: '').replace('\\', '\\\\').replace('"', '\\"') }
+
+def ksPropsFile = rootProject.file('keystore.properties')
+def ksProps = new Properties()
+if (ksPropsFile.exists()) {
+    ksPropsFile.withInputStream { ksProps.load(it) }
+}
+def hasReleaseKey = ksPropsFile.exists() && ksProps['storeFile']
+
+android {
+    namespace 'com.jrafina.pushassistant'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.jrafina.pushassistant"
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName "1.0.0"
+
+        buildConfigField "String", "DEFAULT_SERVER_URL", '"' + escapeJava(creds.wss_url ?: 'wss://38-76-172-228.sslip.io/push/ws') + '"'
+        buildConfigField "String", "DEFAULT_TOKEN", '"' + escapeJava(creds.token ?: '') + '"'
+    }
+
+    signingConfigs {
+        release {
+            if (hasReleaseKey) {
+                storeFile rootProject.file(ksProps['storeFile'])
+                storePassword ksProps['storePassword']
+                keyAlias ksProps['keyAlias']
+                keyPassword ksProps['keyPassword']
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            signingConfig hasReleaseKey ? signingConfigs.release : signingConfigs.debug
+        }
+        debug {
+            versionNameSuffix ".debug"
+        }
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}

@@ -1,0 +1,26 @@
+[Unit]
+Description=push-relay WebSocket and HTTP message relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pushrelay
+Group=pushrelay
+WorkingDirectory=/opt/push-relay
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 -u /opt/push-relay/server.py
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/push-relay
+MemoryMax=128M
+LimitNOFILE=4096
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

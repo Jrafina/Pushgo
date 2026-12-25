@@ -1,0 +1,25 @@
+# Reference upstream repo and personal screenshots (kept locally only)
+/ClashMetaForAndroid-main/
+/*.jpg
+/*.jpeg
+/*.png
+
+# Local secrets & private signing material — NEVER commit
+/.secrets/
+*.jks
+*.keystore
+keystore.properties
+local.properties
+
+# Build outputs & binaries (APKs are uploaded to Releases, not committed to source)
+**/build/
+build-output/
+dist/
+.gradle/
+*.apk
+*.aab
+
+# IDE files
+.idea/
+*.iml
+.vscode/
