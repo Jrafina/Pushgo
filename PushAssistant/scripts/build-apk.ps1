@@ -25,6 +25,7 @@ $gradleArgs = @()
 if (Test-Path $gradleBat) {
     $exe = $gradleBat
     if (-not $Online) { $gradleArgs += "--offline" }
+    $gradleArgs += "--no-daemon"
 } elseif (Test-Path (Join-Path $stage "gradlew.bat")) {
     $exe = Join-Path $stage "gradlew.bat"
 } else {
@@ -33,6 +34,7 @@ if (Test-Path $gradleBat) {
     if (-not $gCmd) { throw "Gradle not found. Install Gradle 8.7+ or generate gradlew." }
     $exe = $gCmd.Source
 }
+$gradleArgs += "--no-daemon"
 $gradleArgs += $GradleTask
 $gradleArgs += "--console=plain"
 $outLog = Join-Path $stageRoot "gradle-out.log"
@@ -47,7 +49,7 @@ $apk = Join-Path $stage "app\build\outputs\apk\release\app-release.apk"
 if (Test-Path $apk) {
     $destDir = Join-Path $projectRoot "build-output"
     New-Item -ItemType Directory -Force -Path $destDir | Out-Null
-    $name = if ($NoEmbeddedToken) { "pushgo-v1.2.0-public.apk" } else { "pushgo-v1.2.0.apk" }
+    $name = if ($NoEmbeddedToken) { "pushgo-v1.2.2-public.apk" } else { "pushgo-v1.2.2.apk" }
     $dest = Join-Path $destDir $name
     Copy-Item $apk $dest -Force
     Write-Output ("APK=" + $dest)

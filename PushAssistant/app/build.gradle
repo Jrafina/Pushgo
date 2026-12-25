@@ -4,6 +4,11 @@ plugins {
     id 'com.android.application'
 }
 
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.11.1'
+}
+
 def credsFile = rootProject.file('../.secrets/push-server.json')
 def creds = credsFile.exists() ? new JsonSlurper().parse(credsFile) : [:]
 def escapeJava = { String s -> (s ?: '').replace('\\', '\\\\').replace('"', '\\"') }
@@ -23,8 +28,8 @@ android {
         applicationId "com.jrafina.pushassistant"
         minSdk 26
         targetSdk 34
-        versionCode 3
-        versionName "1.2.0"
+        versionCode 5
+        versionName "1.2.2"
 
         buildConfigField "String", "DEFAULT_SERVER_URL", '"' + escapeJava(creds.wss_url ?: 'wss://38-76-172-228.sslip.io/push/ws') + '"'
         buildConfigField "String", "DEFAULT_TOKEN", '"' + escapeJava(creds.token ?: '') + '"'
@@ -64,8 +69,22 @@ android {
 
     tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
 
+    testOptions {
+        unitTests {
+            includeAndroidResources = true
+            all {
+                jvmArgs '-Djava.awt.headless=true'
+                if (System.getProperty('robolectric.dependency.dir')) {
+                    systemProperty 'robolectric.offline', 'true'
+                    systemProperty 'robolectric.dependency.dir', System.getProperty('robolectric.dependency.dir')
+                }
+            }
+        }
+    }
+
     lint {
         abortOnError false
         checkReleaseBuilds false
+        checkTestSources false // App release lint covers main source; unit tests are executed separately by testDebugUnitTest.
     }
 }

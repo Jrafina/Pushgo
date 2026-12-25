@@ -111,7 +111,7 @@ public class ScheduledTasksActivity extends Activity {
         refresh.setPadding(Ui.dp(this, 10), Ui.dp(this, 8), Ui.dp(this, 4), Ui.dp(this, 8));
         refresh.setOnClickListener(v -> fetchFromServer(true));
         bar.addView(refresh);
-        root.addView(bar);
+        root.addView(bar, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         LinearLayout tabs = new LinearLayout(this);
         tabs.setOrientation(LinearLayout.HORIZONTAL);
@@ -119,27 +119,25 @@ public class ScheduledTasksActivity extends Activity {
         tabs.setPadding(Ui.dp(this, 16), Ui.dp(this, 4), Ui.dp(this, 16), Ui.dp(this, 4));
         tabPending = tabText("待推送");
         tabPending.setOnClickListener(v -> { showAllTasks = false; renderList(); });
-        tabs.addView(tabPending);
+        tabs.addView(tabPending, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         tabAll = tabText("全部");
         LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         alp.setMargins(Ui.dp(this, 8), 0, 0, 0);
         tabAll.setOnClickListener(v -> { showAllTasks = true; renderList(); });
         tabs.addView(tabAll, alp);
-        View spacer = new View(this);
-        tabs.addView(spacer, Ui.wrapWeight(this, 1f, 0));
-        root.addView(tabs);
+        root.addView(tabs, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         tvFetchStatus = Ui.text(this, "", 11, Ui.SUB, false);
         tvFetchStatus.setPadding(Ui.dp(this, 18), Ui.dp(this, 2), Ui.dp(this, 18), Ui.dp(this, 4));
-        root.addView(tvFetchStatus);
+        root.addView(tvFetchStatus, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         ScrollView sv = new ScrollView(this);
         sv.setFillViewport(true);
         listContainer = new LinearLayout(this);
         listContainer.setOrientation(LinearLayout.VERTICAL);
         listContainer.setPadding(Ui.dp(this, 16), Ui.dp(this, 6), Ui.dp(this, 16), Ui.dp(this, 32));
-        sv.addView(listContainer);
+        sv.addView(listContainer, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         root.addView(sv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
     }
 

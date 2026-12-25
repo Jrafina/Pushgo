@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">推送助手</string>
-    <string name="tile_label">推送助手</string>
+    <string name="app_name">Pushgo</string>
+    <string name="tile_label">Pushgo</string>
     <string name="channel_status_name">运行状态</string>
     <string name="channel_alert_name">消息提醒（声音与振动）</string>
     <string name="channel_silent_name">消息提醒（静默）</string>

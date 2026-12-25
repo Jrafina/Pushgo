@@ -138,7 +138,7 @@ public class SettingsActivity extends Activity {
         LinearLayout mt = new LinearLayout(this);
         mt.setOrientation(LinearLayout.VERTICAL);
         mt.addView(Ui.text(this, "消息推送服务", 17, Ui.TEXT, true));
-        TextView ms = Ui.text(this, "与控制中心「推送助手」磁贴同步", 12, Ui.SUB, false);
+        TextView ms = Ui.text(this, "与控制中心「Pushgo」磁贴同步", 12, Ui.SUB, false);
         ms.setPadding(0, Ui.dp(this, 5), 0, 0);
         mt.addView(ms);
         masterRow.addView(mt, Ui.wrapWeight(this, 1f, 14));
@@ -227,7 +227,7 @@ public class SettingsActivity extends Activity {
         r2.addView(bTile, Ui.btnWeight(this, 0));
         sys.addView(r2);
 
-        TextView oemTip = Ui.text(this, "荣耀/华为/小米等机型提示：在系统「应用启动管理」中将推送助手改为手动管理并允许自启动、后台活动；系统清理软件执行「强行停止」后，需要重新点磁贴或打开 App 恢复。", 12, Ui.SUB, false);
+        TextView oemTip = Ui.text(this, "荣耀/华为/小米等机型提示：在系统「应用启动管理」中将Pushgo改为手动管理并允许自启动、后台活动；系统清理软件执行「强行停止」后，需要重新点磁贴或打开 App 恢复。", 12, Ui.SUB, false);
         oemTip.setLineSpacing(0f, 1.35f);
         oemTip.setPadding(0, Ui.dp(this, 14), 0, 0);
         sys.addView(oemTip);
@@ -575,7 +575,7 @@ public class SettingsActivity extends Activity {
                 String url = Prefs.httpEndpointFromWs(Prefs.getServerUrl(this), "api/send");
                 String marker = "来自设置页的云端测试 · " + new SimpleDateFormat("HH:mm:ss", Locale.CHINA).format(new Date());
                 JSONObject body = new JSONObject();
-                body.put("title", "推送助手 · 云端测试");
+                body.put("title", "Pushgo · 云端测试");
                 body.put("body", marker);
                 body.put("channel", Prefs.getChannel(this));
                 body.put("priority", "high");
@@ -687,7 +687,7 @@ public class SettingsActivity extends Activity {
             try {
                 Intent i = new Intent().setComponent(new ComponentName(c[0], c[1])).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 startActivity(i);
-                Ui.toast(this, "请允许「推送助手」自启动与后台活动");
+                Ui.toast(this, "请允许「Pushgo」自启动与后台活动");
                 return;
             } catch (Throwable ignored) {}
         }
@@ -700,7 +700,7 @@ public class SettingsActivity extends Activity {
             try {
                 StatusBarManager sbm = getSystemService(StatusBarManager.class);
                 if (sbm != null) {
-                    sbm.requestAddTileService(new ComponentName(this, PushTileService.class), "推送助手",
+                    sbm.requestAddTileService(new ComponentName(this, PushTileService.class), "Pushgo",
                         Icon.createWithResource(this, R.drawable.ic_tile_bell),
                         Runnable::run, result -> Ui.toast(this, "磁贴添加请求结果：" + result));
                     Ui.toast(this, "如系统弹出确认框，请点击允许添加");
@@ -709,10 +709,10 @@ public class SettingsActivity extends Activity {
             } catch (Throwable ignored) {}
         }
         new AlertDialog.Builder(this)
-            .setTitle("添加「推送助手」磁贴")
+            .setTitle("添加「Pushgo」磁贴")
             .setMessage("1. 从屏幕顶部下拉打开控制中心，再下拉一次展开全部开关。\n\n"
                 + "2. 点击右上角「编辑/铅笔」图标。\n\n"
-                + "3. 在可用开关中找到铃铛图标的「推送助手」，拖到常用区域并保存。\n\n"
+                + "3. 在可用开关中找到铃铛图标的「Pushgo」，拖到常用区域并保存。\n\n"
                 + "点一下磁贴变蓝开启后台推送；再点一下变灰停止。长按磁贴可直接进入本设置页。")
             .setPositiveButton("知道了", null).show();
     }

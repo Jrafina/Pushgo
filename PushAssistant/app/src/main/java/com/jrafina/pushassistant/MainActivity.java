@@ -146,7 +146,7 @@ public class MainActivity extends Activity {
         LinearLayout titleCol = new LinearLayout(this);
         titleCol.setOrientation(LinearLayout.VERTICAL);
         titleCol.setPadding(Ui.dp(this, 6), 0, 0, 0);
-        titleCol.addView(Ui.text(this, "消息", 22, Ui.TEXT, true));
+        titleCol.addView(Ui.text(this, "Pushgo", 22, Ui.TEXT, true));
         tvHeaderStatus = Ui.text(this, "● 状态查询中", 12, Ui.SUB, false);
         tvHeaderStatus.setPadding(0, Ui.dp(this, 2), 0, 0);
         tvHeaderStatus.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
@@ -231,63 +231,67 @@ public class MainActivity extends Activity {
         art.setImageResource(R.drawable.ic_launcher_art);
         art.setScaleType(ImageView.ScaleType.FIT_CENTER);
         head.addView(art, new LinearLayout.LayoutParams(Ui.dp(this, 46), Ui.dp(this, 46)));
-        TextView appName = Ui.text(this, "推送助手", 18, Ui.TEXT, true);
+        TextView appName = Ui.text(this, "Pushgo", 18, Ui.TEXT, true);
         appName.setPadding(Ui.dp(this, 12), 0, 0, 0);
-        head.addView(appName);
-        drawerPanel.addView(head);
-        drawerPanel.addView(Ui.divider(this));
+        head.addView(appName, Ui.wrapWeight(this, 1f, 0));
+        drawerPanel.addView(head, new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        drawerPanel.addView(Ui.divider(this), new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 1)));
 
-        LinearLayout menuBox = new LinearLayout(this);
-        menuBox.setOrientation(LinearLayout.VERTICAL);
-        menuBox.setPadding(0, Ui.dp(this, 14), 0, 0);
-        menuBox.addView(drawerMenuItem(R.drawable.ic_schedule_clock, "已安排", v -> {
-            closeDrawer();
-            startActivity(new Intent(MainActivity.this, ScheduledTasksActivity.class));
-        }));
-        menuBox.addView(drawerMenuItem(R.drawable.ic_gear, "设置", v -> {
-            closeDrawer();
-            startActivity(new Intent(MainActivity.this, SettingsActivity.class));
-        }));
-        drawerPanel.addView(menuBox, new LinearLayout.LayoutParams(
+        // Vertical category list pinned directly under the header divider, stacked top-to-bottom.
+        // Future categories only need one more addDrawerCategory(...) line here.
+        drawerMenuBox = new LinearLayout(this);
+        drawerMenuBox.setOrientation(LinearLayout.VERTICAL);
+        drawerMenuBox.setPadding(0, Ui.dp(this, 12), 0, 0);
+        addDrawerCategory(R.drawable.ic_schedule_clock, "已安排", ScheduledTasksActivity.class);
+        addDrawerCategory(R.drawable.ic_gear, "设置", SettingsActivity.class);
+        drawerPanel.addView(drawerMenuBox, new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
     }
 
-    private LinearLayout drawerMenuItem(int iconRes, String labelText, View.OnClickListener click) {
+    private LinearLayout drawerMenuBox;
+
+    private void addDrawerCategory(int iconRes, String labelText, Class<?> targetActivity) {
+        LinearLayout row = drawerCategoryRow(iconRes, labelText, v -> {
+            closeDrawer();
+            startActivity(new Intent(MainActivity.this, targetActivity));
+        });
+        drawerMenuBox.addView(row, new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+    }
+
+    private LinearLayout drawerCategoryRow(int iconRes, String labelText, View.OnClickListener click) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setMinimumHeight(Ui.dp(this, 58));
         row.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 12));
-        GradientDrawable bg = Ui.round(this, 0x00FFFFFF, 12, 0);
-        row.setBackground(new RippleDrawable(ColorStateList.valueOf(0x181F65F5), bg, null));
+        row.setBackground(new RippleDrawable(ColorStateList.valueOf(0x181F65F5),
+            Ui.round(this, 0x00FFFFFF, 12, 0), null));
 
         ImageView icon = new ImageView(this);
         icon.setImageResource(iconRes);
         icon.setColorFilter(Ui.ACCENT, android.graphics.PorterDuff.Mode.SRC_IN);
         row.addView(icon, new LinearLayout.LayoutParams(Ui.dp(this, 25), Ui.dp(this, 25)));
 
-        // CRITICAL: natural WRAP_CONTENT width so "已安排" can never collapse or be hidden.
+        // TextView (with intrinsic text measurement) takes weight=1 to push chevron right.
+        // Never use a plain View(width=0, height=WRAP, weight=1) spacer: it causes bogus full-parent-height measurement.
         TextView t = Ui.text(this, labelText, 17, Ui.TEXT, true);
         t.setSingleLine(true);
-        t.setMinWidth(Ui.dp(this, 100));
-        t.setPadding(Ui.dp(this, 14), 0, 0, 0);
-        t.setLayoutParams(new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        row.addView(t);
+        t.setPadding(Ui.dp(this, 14), 0, Ui.dp(this, 8), 0);
+        LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        row.addView(t, tLp);
 
-        View space = new View(this);
-        row.addView(space, Ui.wrapWeight(this, 1f, 0));
         TextView chevron = Ui.text(this, "›", 22, 0xFFB0B7C6, false);
-        chevron.setLayoutParams(new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        row.addView(chevron);
+        row.addView(chevron, new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.setMargins(0, 0, 0, Ui.dp(this, 8));
-        row.setLayoutParams(lp);
+        rowLp.setMargins(0, 0, 0, Ui.dp(this, 8));
         row.setOnClickListener(click);
         row.setContentDescription(labelText);
+        row.setLayoutParams(rowLp);
         return row;
     }
 

@@ -75,7 +75,7 @@ public final class NotificationHelper {
 
         return new Notification.Builder(c, CHANNEL_STATUS)
             .setSmallIcon(R.drawable.ic_stat_push)
-            .setContentTitle("推送助手")
+            .setContentTitle("Pushgo")
             .setContentText(statusText)
             .setStyle(new Notification.BigTextStyle().bigText(statusText))
             .setOngoing(true)

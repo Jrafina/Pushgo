@@ -62,7 +62,7 @@ public class PushTileService extends TileService {
         if (Build.VERSION.SDK_INT >= 29) {
             tile.setSubtitle(running ? RuntimeState.state.equals("CONNECTED") ? "已连接" : "运行中" : "已关闭");
         }
-        tile.setContentDescription(running ? "推送助手运行中，点击停止" : "推送助手已关闭，点击开启");
+        tile.setContentDescription(running ? "Pushgo运行中，点击停止" : "Pushgo已关闭，点击开启");
         try { tile.updateTile(); } catch (Throwable ignored) {}
     }
 }

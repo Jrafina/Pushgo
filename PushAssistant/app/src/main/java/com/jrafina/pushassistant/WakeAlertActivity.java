@@ -11,6 +11,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+@android.annotation.SuppressLint("SetTextI18n")
 public class WakeAlertActivity extends Activity {
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -30,7 +31,7 @@ public class WakeAlertActivity extends Activity {
         root.setGravity(Gravity.CENTER_HORIZONTAL);
 
         TextView tag = new TextView(this);
-        tag.setText("推送助手 · 锁屏提醒");
+        tag.setText("Pushgo · 锁屏提醒");
         tag.setTextSize(14);
         tag.setTextColor(0xFF1F65F5);
         root.addView(tag);
@@ -52,7 +53,7 @@ public class WakeAlertActivity extends Activity {
         root.addView(b);
 
         Button open = new Button(this);
-        open.setText("打开推送助手");
+        open.setText("打开Pushgo");
         open.setOnClickListener(v -> {
             Intent i = new Intent(this, MainActivity.class);
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);

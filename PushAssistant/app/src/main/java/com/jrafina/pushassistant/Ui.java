@@ -134,6 +134,7 @@ final class Ui {
         v.setBackgroundColor(DIVIDER);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(c, 1));
         lp.setMargins(0, 0, 0, 0);
+        v.setLayoutParams(lp); // MUST attach params: otherwise parent default can give divider MATCH_PARENT height!
         return v;
     }
 

@@ -4,7 +4,7 @@ $adb = Get-Command adb.exe -ErrorAction SilentlyContinue
 if ($adb) { $adbExe = $adb.Source } else { $adbExe = Join-Path $env:ANDROID_HOME "platform-tools\adb.exe" }
 if (-not (Test-Path $adbExe)) { throw "adb not found" }
 $proj = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
-$apk = Join-Path $proj "build-output\pushgo-v1.2.0.apk"
+$apk = Join-Path $proj "build-output\pushgo-v1.2.2.apk"
 if (-not (Test-Path $apk)) { throw "APK not found: $apk" }
 $devices = & $adbExe devices
 $devices

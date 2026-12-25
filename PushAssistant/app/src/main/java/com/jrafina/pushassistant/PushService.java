@@ -135,7 +135,7 @@ public class PushService extends Service {
         RuntimeState.state = "STOPPED";
         RuntimeState.detail = "服务已停止";
         RuntimeState.lastError = "";
-        updateForeground("推送助手已停止");
+        updateForeground("Pushgo已停止");
         StateBus.stateChanged(this);
         stopForeground(STOP_FOREGROUND_REMOVE);
         stopSelf();

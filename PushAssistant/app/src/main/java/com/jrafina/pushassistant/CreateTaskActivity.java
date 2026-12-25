@@ -210,13 +210,14 @@ public class CreateTaskActivity extends Activity {
                 TaskApi.create(this, parsed.title, parsed.body, parsed.runAtLocalMs);
                 mainHandler.post(() -> {
                     if (destroyed) return;
+                    parsing = false;
+                    etSentence.setEnabled(true); // Stay on page: user can continue typing another or press Back.
                     progressBar.setVisibility(View.GONE);
-                    tvStatus.setText("已添加成功，由服务器到点推送");
+                    tvStatus.setText("已添加成功，由服务器到点推送（可继续输入下一条，或点左上角返回）");
                     tvStatus.setTextColor(Ui.GREEN);
                     tvResult.setText("✓ " + parsed.title + "\n" + parsed.body + "\n推送时间：" + parsed.formattedTime);
                     tvResult.setVisibility(View.VISIBLE);
-                    Ui.toast(this, "已安排：" + parsed.formattedTime);
-                    mainHandler.postDelayed(() -> { if (!destroyed) finish(); }, 1100L);
+                    Ui.toast(this, "已安排成功：" + parsed.formattedTime);
                 });
             } catch (final Throwable e) {
                 mainHandler.post(() -> {
